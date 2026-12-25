@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
-use torkel::{env, paths::DataDir, renderer, runtime, steam, system};
+use torkel::{env, paths::DataDir, perf, renderer, runtime, steam, system};
 
 #[derive(Parser)]
 #[command(
@@ -50,10 +50,22 @@ enum EnvCmd {
     },
     /// Stop and delete an environment with everything installed in it
     Remove { name: String },
-    /// Show or choose what translates Direct3D: wine, dxmt (D3D 10/11) or d3dmetal (D3D 11/12)
+    /// Show or choose what translates Direct3D: wine, dxmt or dxvk (D3D 10/11), d3dmetal (D3D 11/12)
     Renderer {
         name: String,
         renderer: Option<String>,
+    },
+    /// Check that no drive letter or user folder of the environment leads out of Torkel's data folder (read-only)
+    Check { name: String },
+    /// Record processor, memory and GPU use of the running Wine programs into the environment's perf.csv
+    Perf {
+        name: String,
+        /// Seconds between two samples
+        #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..))]
+        interval: u64,
+        /// Stop after this many samples; without it, record until no Wine program runs any more
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        samples: Option<u32>,
     },
 }
 
@@ -132,6 +144,10 @@ async fn run(cli: &Cli) -> Result<bool> {
             | Cmd::Env { cmd: EnvCmd::List }
             | Cmd::Env {
                 cmd: EnvCmd::Renderer { renderer: None, .. }
+            }
+            // a recording runs as long as the game and must not block `steam stop`
+            | Cmd::Env {
+                cmd: EnvCmd::Check { .. } | EnvCmd::Perf { .. }
             }
     );
     let _lock = if read_only { None } else { Some(data.lock()?) };
@@ -234,6 +250,20 @@ async fn run(cli: &Cli) -> Result<bool> {
                         renderer::set(&data, &e, renderer::Renderer::parse(r)?)?;
                     }
                     serde_json::json!({ "env": name, "renderer": renderer::get(&e).name() })
+                }
+                EnvCmd::Check { name } => {
+                    let report = env::check(&data, &env::get(&data, name)?)?;
+                    print_result(cli, &serde_json::to_value(&report)?);
+                    return Ok(report.ok);
+                }
+                EnvCmd::Perf {
+                    name,
+                    interval,
+                    samples,
+                } => {
+                    let e = env::get(&data, name)?;
+                    let every = std::time::Duration::from_secs(*interval);
+                    serde_json::to_value(perf::record(&data, &e, every, *samples)?)?
                 }
             };
             print_result(cli, &out);

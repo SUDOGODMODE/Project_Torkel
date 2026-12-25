@@ -86,13 +86,10 @@ fn command(data: &DataDir, env: &Env, program: &str) -> Result<Command> {
         .env("WINEDEBUG", "fixme-all")
         .env("WINEMSYNC", "1")
         .env("WINEESYNC", "1");
-    let (vars, overrides) = crate::renderer::settings(data, env);
-    c.envs(vars);
-    // winemenubuilder would create launchers in the user's home, outside the data folder
-    c.env(
-        "WINEDLLOVERRIDES",
-        format!("winemenubuilder.exe=d{overrides}"),
-    );
+    c.envs(crate::renderer::settings(data, env));
+    // winemenubuilder would create launchers in the user's home, outside the data folder.
+    // Nothing else belongs here: this variable overrules the per-program registry entries.
+    c.env("WINEDLLOVERRIDES", "winemenubuilder.exe=d");
     // Wine is noisy; its output goes to a log so that Torkel's own output stays clean
     let log = fs::OpenOptions::new()
         .create(true)
@@ -107,7 +104,7 @@ pub fn wine(data: &DataDir, env: &Env) -> Result<Command> {
     command(data, env, "wine64")
 }
 
-fn run(mut c: Command, what: &str) -> Result<()> {
+pub(crate) fn run(mut c: Command, what: &str) -> Result<()> {
     let status = c.status().with_context(|| format!("cannot start {what}"))?;
     if !status.success() {
         bail!("{what} failed ({status})");
@@ -119,20 +116,27 @@ fn run(mut c: Command, what: &str) -> Result<()> {
 /// home folder and drive `Z:` as `/`. Both are cut so that nothing in the environment can reach
 /// outside the data folder (native Steam included).
 pub fn isolate(data: &DataDir, env: &Env) -> Result<()> {
-    let prefix = data.guard(&env.prefix())?;
-    let devices = prefix.join("dosdevices");
-    if let Ok(rd) = fs::read_dir(&devices) {
-        for e in rd {
-            let p = e?.path();
-            if p.is_symlink() && data.guard(&p).is_err() {
-                fs::remove_file(&p)?;
-            }
+    let users = data.guard(&env.prefix())?.join("drive_c/users");
+    for p in outside_links(data, env)? {
+        fs::remove_file(&p)?;
+        // a user folder stays usable as an ordinary folder; a drive letter just goes
+        if p.starts_with(&users) {
+            fs::create_dir(&p)?;
         }
     }
-    cut_links(data, &prefix.join("drive_c/users"), 3)
+    Ok(())
 }
 
-fn cut_links(data: &DataDir, dir: &Path, depth: u32) -> Result<()> {
+/// Symlinks in the environment that lead out of the data folder: drive letters and user folders.
+fn outside_links(data: &DataDir, env: &Env) -> Result<Vec<PathBuf>> {
+    let prefix = data.guard(&env.prefix())?;
+    let mut out = Vec::new();
+    collect_links(data, &prefix.join("dosdevices"), 0, &mut out)?;
+    collect_links(data, &prefix.join("drive_c/users"), 3, &mut out)?;
+    Ok(out)
+}
+
+fn collect_links(data: &DataDir, dir: &Path, depth: u32, out: &mut Vec<PathBuf>) -> Result<()> {
     let Ok(rd) = fs::read_dir(dir) else {
         return Ok(());
     };
@@ -140,14 +144,45 @@ fn cut_links(data: &DataDir, dir: &Path, depth: u32) -> Result<()> {
         let p = e?.path();
         if p.is_symlink() {
             if data.guard(&p).is_err() {
-                fs::remove_file(&p)?;
-                fs::create_dir(&p)?;
+                out.push(p);
             }
         } else if p.is_dir() && depth > 0 {
-            cut_links(data, &p, depth - 1)?;
+            collect_links(data, &p, depth - 1, out)?;
         }
     }
     Ok(())
+}
+
+#[derive(serde::Serialize)]
+pub struct Isolation {
+    pub env: String,
+    /// Nothing in the environment leads out of the data folder and only the user can read it.
+    pub ok: bool,
+    pub links_outside: Vec<PathBuf>,
+    pub drives: Vec<String>,
+    /// The data folder is closed to other users of the Mac.
+    pub private: bool,
+}
+
+/// Read-only check that the environment is still cut off from the rest of the Mac.
+pub fn check(data: &DataDir, env: &Env) -> Result<Isolation> {
+    use std::os::unix::fs::PermissionsExt;
+    let links_outside = outside_links(data, env)?;
+    let mut drives: Vec<String> = fs::read_dir(env.prefix().join("dosdevices"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    drives.sort();
+    let private = fs::metadata(data.root())?.permissions().mode() & 0o077 == 0;
+    Ok(Isolation {
+        env: env.name.clone(),
+        ok: links_outside.is_empty() && private,
+        links_outside,
+        drives,
+        private,
+    })
 }
 
 pub fn create(data: &DataDir, name: &str, runtime: &str) -> Result<Env> {
@@ -249,6 +284,31 @@ echo "$*" >> "$WINEPREFIX/calls.txt"
     }
 
     #[test]
+    fn check_reports_links_that_lead_outside() {
+        let (_t, d) = fake();
+        let env = create(&d, "main", "rt").unwrap();
+        // every changing command takes the lock, which closes the data folder to other users
+        drop(d.lock().unwrap());
+        let report = check(&d, &env).unwrap();
+        assert!(report.ok && report.private && report.links_outside.is_empty());
+        assert_eq!(report.drives, ["c:"]);
+
+        let z = env.prefix().join("dosdevices/z:");
+        symlink("/", &z).unwrap();
+        let report = check(&d, &env).unwrap();
+        assert!(!report.ok);
+        assert_eq!(report.links_outside, std::slice::from_ref(&z));
+        // the check only reads: the link is still there
+        assert!(z.is_symlink());
+
+        isolate(&d, &env).unwrap();
+        assert!(check(&d, &env).unwrap().ok);
+        fs::set_permissions(d.root(), fs::Permissions::from_mode(0o755)).unwrap();
+        let report = check(&d, &env).unwrap();
+        assert!(!report.ok && !report.private);
+    }
+
+    #[test]
     fn create_boots_and_isolates() {
         let (_t, d) = fake();
         let env = create(&d, "main", "rt").unwrap();
@@ -258,7 +318,8 @@ echo "$*" >> "$WINEPREFIX/calls.txt"
         let docs = p.join("drive_c/users/u/Documents");
         assert!(docs.is_dir() && !docs.is_symlink());
         let boot = fs::read_to_string(p.join("boot-env.txt")).unwrap();
-        assert!(boot.contains("WINEDLLOVERRIDES=winemenubuilder.exe=d"));
+        // nothing else: this variable would overrule the per-program registry entries
+        assert!(boot.contains("WINEDLLOVERRIDES=winemenubuilder.exe=d\n"));
         assert!(boot.contains(&format!("WINEPREFIX={}", p.display())));
         let calls = fs::read_to_string(p.join("calls.txt")).unwrap();
         assert_eq!(calls, "wineboot --init\nwinecfg /v win10\n");

@@ -20,7 +20,7 @@ It is meant to be for the Mac what [ProtonUp-Qt](https://github.com/DavidoTek/Pr
 Three pieces make a Windows Steam game start on a Mac:
 
 1. **Wine** runs Windows programs directly on macOS. It is a compatibility layer, not a virtual machine.
-2. **A graphics translator** turns the game's DirectX calls into Metal, Apple's graphics API (D3DMetal for DirectX 11/12, DXMT for DirectX 10/11).
+2. **A graphics translator** turns the game's DirectX calls into Metal, Apple's graphics API (D3DMetal for DirectX 11/12, DXMT or DXVK for DirectX 10/11).
 3. **Windows Steam** runs inside Wine and launches the game.
 
 Torkel puts these pieces together and keeps them current, so you don't need a terminal.
@@ -71,8 +71,11 @@ torkel env list | remove <name>
 torkel steam install <env>         # Valve's installer, run inside the environment
 torkel steam start <env>           # start Steam in the background
 torkel steam stop <env>
-torkel env renderer <env> [wine|dxmt|d3dmetal]   # what translates Direct3D to Metal
+torkel env renderer <env> [wine|dxmt|dxvk|d3dmetal]   # what translates Direct3D for games
+                                   # (Steam's own window always runs on DXVK)
 torkel runtime d3dmetal <runtime> <path>         # import Apple's D3DMetal from your own Game Porting Toolkit
+torkel env check <env>             # verify that no drive letter or user folder leads out of Torkel's data folder
+torkel env perf <env>              # record processor, memory and GPU use while a game runs (perf.csv)
 ```
 
 Add `--json` to any command for machine-readable output.

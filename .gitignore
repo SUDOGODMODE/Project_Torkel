@@ -8,6 +8,8 @@ target/
 .vscode/
 .idea/
 .claude/
+.agents/
+.codex/
 *.swp
 
 # Secrets and local settings

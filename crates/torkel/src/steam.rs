@@ -12,13 +12,12 @@ pub const INSTALLER_URL: &str =
 /// The installer is about 2.4 MB; anything far beyond that is not the installer.
 const INSTALLER_MAX_BYTES: u64 = 50_000_000;
 const STEAM_EXE: &str = r"C:\Program Files (x86)\Steam\steam.exe";
-/// Steam's window is a built-in browser that often stays blank under Wine with GPU rendering.
-const START_ARGS: [&str; 2] = ["-cef-disable-gpu", "-cef-disable-gpu-compositing"];
 
 fn steam_exe(data: &DataDir, env: &Env) -> Result<PathBuf> {
     data.guard(
         &env.prefix()
-            .join("drive_c/Program Files (x86)/Steam/steam.exe"),
+            .join(crate::renderer::STEAM_DIR)
+            .join("steam.exe"),
     )
 }
 
@@ -63,7 +62,8 @@ pub fn start(data: &DataDir, env: &Env, extra: &[String]) -> Result<u32> {
     env::isolate(data, env)?;
     crate::renderer::apply(data, env)?;
     let mut c = env::wine(data, env)?;
-    c.arg(STEAM_EXE).args(START_ARGS).args(extra);
+    // no switch that turns graphics acceleration off: without it Steam's window stays black
+    c.arg(STEAM_EXE).args(extra);
     std::os::unix::process::CommandExt::process_group(&mut c, 0);
     Ok(c.spawn().context("cannot start wine")?.id())
 }
@@ -100,7 +100,8 @@ mod tests {
 
         start(&d, &e, &["-silent".into()]).unwrap();
         let calls = e.prefix().join("calls.txt");
-        let want = format!("{STEAM_EXE} -cef-disable-gpu -cef-disable-gpu-compositing -silent\n");
+        // no switch that turns graphics acceleration off: Steam's window stays black without it
+        let want = format!("{STEAM_EXE} -silent\n");
         for _ in 0..50 {
             if fs::read_to_string(&calls).unwrap().ends_with(&want) {
                 break;
