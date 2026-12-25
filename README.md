@@ -50,6 +50,45 @@ These are fixed rules of the project, not aspirations:
 
 Apple restricts Rosetta 2 starting with macOS 28. Torkel records the architecture of every build so that ARM64 runtimes can be added once they exist.
 
+## Building from source
+
+You need Rust (stable, edition 2024) and Apple's developer tools.
+
+```sh
+cargo build --release      # builds target/release/torkel
+cargo test --workspace     # runs all tests, no network and no Wine needed
+```
+
+The command line tool is work in progress. Available so far:
+
+```sh
+torkel check                       # prerequisites: Apple Silicon, macOS, Rosetta 2, free space
+torkel runtime list                # available and installed runtimes
+torkel runtime install <version>   # download, verify SHA-256, install
+torkel runtime remove <name>
+torkel env create <name> --runtime <runtime>   # new Windows environment, cut off from the Mac's folders
+torkel env list | remove <name>
+torkel steam install <env>         # Valve's installer, run inside the environment
+torkel steam start <env>           # start Steam in the background
+torkel steam stop <env>
+torkel env renderer <env> [wine|dxmt|d3dmetal]   # what translates Direct3D to Metal
+torkel runtime d3dmetal <runtime> <path>         # import Apple's D3DMetal from your own Game Porting Toolkit
+```
+
+Add `--json` to any command for machine-readable output.
+
+## Security
+
+What Torkel promises, how downloads and environments are protected, the known limits and how to report a problem: see [SECURITY.md](SECURITY.md).
+
+## Repository layout
+
+| Path | Content |
+|---|---|
+| `crates/torkel/` | The core: library and the `torkel` command line tool |
+| `crates/libprotonup/` | Modified copy of [`libprotonup`](https://github.com/auyer/Protonup-rs) (GPL-3.0); changes are listed in its `CHANGES.md` |
+| `.github/` | Continuous integration and dependency updates |
+
 ## Roadmap
 
 | Increment | Goal |
@@ -61,22 +100,6 @@ Apple restricts Rosetta 2 starting with macOS 28. Torkel records the architectur
 | I4 | Signed and notarized release |
 
 Out of scope for version 1: stores other than Steam, online features that require anti-cheat, ARM64 runtimes, a built-in game library.
-
-## Documentation
-
-Project documents live in [`docs/`](docs/). They are currently written in German and will be translated to English.
-
-| Document | Content |
-|---|---|
-| [01 Project management](docs/01-projektmanagement.md) | Mandate, phases, risks, decision log, open items |
-| [02 Requirements](docs/02-loesungsanforderungen.md) | Goals, use cases, functional and quality requirements |
-| [03 System architecture](docs/03-systemarchitektur.md) | Context, building blocks, runtime views, architecture decisions |
-| [04 Test concept](docs/04-testkonzept.md) | Test levels, test cases, acceptance |
-| [05 Spec Kit and implementation plan](docs/05-speckit-und-umsetzungsplan.md) | Development workflow, increments |
-| [06 Spec drafts](docs/06-specs-entwurf.md) | Constitution and feature specifications |
-| [07 Gap analysis](docs/07-lueckenanalyse.md) | Known gaps and unverified statements |
-| [08 Research results](docs/08-rechercheergebnisse.md) | Findings with sources |
-| [09 Technology evaluation](docs/09-technik-evaluation.md) | Comparison of four technical approaches |
 
 ## License
 

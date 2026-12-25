@@ -1,1 +1,21 @@
+# Build output
+target/
+
+# macOS
 .DS_Store
+
+# Editors and local tooling
+.vscode/
+.idea/
+.claude/
+*.swp
+
+# Secrets and local settings
+.env
+.env.*
+
+# Logs
+*.log
+
+# Internal project documents: kept local, not published
+docs/
